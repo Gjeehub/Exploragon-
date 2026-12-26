@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101820"><link rel="manifest" href="manifest.json">
+<title>SPRINGE EXPLORE</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#101820;color:#eef4f7;font:16px system-ui}
+header{padding:16px 18px;background:#17232d;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:18px;letter-spacing:1.5px;margin:0}#status{font-size:12px;color:#a8bdc9}
+#map{height:60vh;min-height:380px;background:#263642}
+.panel{padding:14px 16px;display:grid;gap:10px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button,select{background:#243744;color:white;border:1px solid #496170;border-radius:10px;padding:11px 13px;font-size:14px}
+button.primary{background:#1b795d;border-color:#1b795d}button:disabled{opacity:.5}
+.stat{background:#17232d;border-radius:10px;padding:10px 12px;flex:1;min-width:100px}
+.stat b{display:block;font-size:22px}.stat small{color:#a8bdc9}
+#message{font-size:13px;color:#b8cbd5;line-height:1.4}.leaflet-container{background:#24313a}
+</style>
+</head>
+<body>
+<header><h1>SPRINGE EXPLORE</h1><span id="status">Bereit</span></header>
+<div id="map"></div>
+<section class="panel">
+ <div class="row">
+  <button class="primary" id="locate">Standort freigeben & starten</button>
+  <select id="mode" aria-label="Fortbewegung"><option>Zu Fuß</option><option>Wandern</option><option>Fahrrad</option><option>Auto</option><option>Andere</option></select>
+ </div>
+ <div class="row">
+  <div class="stat"><b id="count">0</b><small>Entdeckte Felder</small></div>
+  <div class="stat"><b id="distance">0 m</b><small>Zurückgelegter Weg*</small></div>
+ </div>
+ <div class="row"><button id="export">Fortschritt exportieren</button><button id="reset">Zurücksetzen</button></div>
+ <div id="message">Erlaube den Standortzugriff. Neue Sechsecke werden beim Bewegen aufgedeckt. Dein Fortschritt bleibt auf diesem Gerät gespeichert.</div>
+ <small style="color:#8fa4af">* Näherungswert aus GPS-Positionsänderungen. Kartenhintergrund benötigt Internet; Entdeckungen bleiben lokal auf diesem Gerät.</small>
+</section>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const map=L.map('map').setView([52.209,9.55],14);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+const saved=JSON.parse(localStorage.getItem('springe-explore-v1')||'{"cells":[],"meters":0}');
+let cells=new Set(saved.cells), meters=saved.meters||0, last=null, watch=null, marker=null;
+const layer=L.layerGroup().addTo(map);
+function xy(lat,lon){const R=6378137;return [R*lon*Math.PI/180,R*Math.log(Math.tan(Math.PI/4+lat*Math.PI/360))]}
+function ll(x,y){const R=6378137;return [y/R*180/Math.PI,(2*Math.atan(Math.exp(x/R))-Math.PI/2)*180/Math.PI]}
+const size=58; // Hexagon-Radius in Metern (ca. 100 m von Spitze zu Spitze)
+function keyAt(lat,lon){let [x,y]=xy(lat,lon),q=(Math.sqrt(3)/3*x-y/3)/size,r=(2*y/3)/size;
+let cx=q,cz=r,cy=-cx-cz,rx=Math.round(cx),ry=Math.round(cy),rz=Math.round(cz);
+let dx=Math.abs(rx-cx),dy=Math.abs(ry-cy),dz=Math.abs(rz-cz);
+if(dx>dy&&dx>dz)rx=-ry-rz;else if(dy>dz)ry=-rx-rz;else rz=-rx-ry;
+return rx+','+rz}
+function drawCell(k){let [q,r]=k.split(',').map(Number),x=size*Math.sqrt(3)*(q+r/2),y=size*1.5*r,pts=[];
+for(let i=0;i<6;i++){let a=Math.PI/180*(60*i-30);pts.push(ll(x+size*Math.cos(a),y+size*Math.sin(a)))}
+L.polygon(pts,{color:'#36d6a0',weight:1,fillColor:'#20b889',fillOpacity:.28}).addTo(layer)}
+function persist(){localStorage.setItem('springe-explore-v1',JSON.stringify({cells:[...cells],meters}));$('count').textContent=cells.size;$('distance').textContent=meters<1000?Math.round(meters)+' m':(meters/1000).toFixed(2)+' km'}
+function reveal(lat,lon){let k=keyAt(lat,lon);if(!cells.has(k)){cells.add(k);drawCell(k);persist();$('message').textContent='Neues Gebiet entdeckt! Weiter so.'}}
+function onPosition(p){let {latitude:lat,longitude:lon,accuracy}=p.coords;
+if(last){let d=map.distance([last.lat,last.lon],[lat,lon]);if(d<250)meters+=d}
+last={lat,lon};if(!marker)marker=L.marker([lat,lon]).addTo(map).bindPopup('Dein Standort');else marker.setLatLng([lat,lon]);
+map.setView([lat,lon],Math.max(map.getZoom(),15));reveal(lat,lon);$('status').textContent='GPS ±'+Math.round(accuracy)+' m';persist()}
+cells.forEach(drawCell);persist();
+$('locate').onclick=()=>{if(!navigator.geolocation){$('message').textContent='Dieser Browser unterstützt keine Standortfreigabe.';return}
+$('locate').disabled=true;$('status').textContent='GPS wird gestartet…';
+watch=navigator.geolocation.watchPosition(onPosition,e=>{$('message').textContent='Standortfehler: '+e.message+' Bitte Standortzugriff in iOS erlauben.';$('status').textContent='GPS-Fehler';$('locate').disabled=false},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+$('message').textContent='Standort aktiv. Lass diese Seite geöffnet, während du erkundest.'};
+$('export').onclick=()=>{let blob=new Blob([JSON.stringify({app:'SPRINGE EXPLORE',version:1,cells:[...cells],meters,mode:$('mode').value},null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='springe-explore-backup.json';a.click();URL.revokeObjectURL(a.href)};
+$('reset').onclick=()=>{if(confirm('Wirklich alle entdeckten Felder und den Weg löschen?')){cells.clear();meters=0;layer.clearLayers();persist();}};
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+</script>
+</body></html>
